@@ -434,20 +434,6 @@ class StopProtectionTests(unittest.TestCase):
         run_refresh(engine)
         self.assertEqual(kinds(client), [("sell", "market")])
 
-    def test_halted_refresh_leaves_working_stop_untouched(self) -> None:
-        stop = {"id": "s1", "symbol": "AAA", "side": "sell", "type": "stop", "qty": "0.25",
-                "filled_qty": "0", "stop_price": "98.75", "client_order_id": "apt-protect-sl-aaa-1"}
-        for flatten_minutes in (0, 180):
-            with self.subTest(flatten_minutes=flatten_minutes):
-                client = FakeTradingClient(is_open=True, price="103", orders=[stop])
-                engine = connected_engine(client, flatten_before_close_minutes=flatten_minutes)
-                with patch.object(engine_module, "trading_halted", return_value=True):
-                    run_refresh(engine, run_strategy=True)
-                self.assertEqual(client.cancelled, [])
-                self.assertEqual(client.submitted, [])
-                self.assertEqual(client.open_orders, [stop])
-                self.assertIn("paused by n8n", engine.state()["status"])
-
     def test_flatten_never_sells_a_short_position(self) -> None:
         client = FakeTradingClient(is_open=True)
         engine = connected_engine(client)

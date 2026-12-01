@@ -67,7 +67,6 @@ from .day_tape import (
     day_tape_file_path,
 )
 from .alerts import NOTIFIER
-from .heartbeat import TradingHaltedError, trading_halted
 from .runtime_diagnostics import (
     AccountRefreshError,
     CachePersistenceError,
@@ -2593,8 +2592,6 @@ class TraderEngine:
         return text
 
     def submit_order_request(self, order: Any) -> Any:
-        if trading_halted():
-            raise TradingHaltedError("n8n watchdog is blocking order changes")
         try:
             return self.backtester_boundary().orders.submit_order(order)
         except OrderExecutionError as exc:
@@ -2608,8 +2605,6 @@ class TraderEngine:
             raise
 
     def cancel_order_request(self, order_id: str) -> None:
-        if trading_halted():
-            raise TradingHaltedError("n8n watchdog is blocking order changes")
         try:
             self.backtester_boundary().orders.cancel_order_by_id(order_id)
         except OrderExecutionError as exc:
@@ -2741,8 +2736,6 @@ class TraderEngine:
         self.refresh(run_strategy=False)
 
     def purge_account(self) -> None:
-        if trading_halted():
-            raise TradingHaltedError("n8n watchdog is blocking order changes")
         client = self.require_trading_client()
         with self.lock:
             self.trading_enabled = False
@@ -3023,12 +3016,7 @@ class TraderEngine:
             manage_exits = bool(config.use_bracket_orders and not config.dry_run and not allocation_mode)
             loss_breached = False if allocation_mode else self.evaluate_daily_loss_limit(config, account_dict, session_date)
             status_message = ""
-            watchdog_blocked = trading_halted()
-            if watchdog_blocked:
-                should_trade = False
-                manage_exits = False
-                status_message = "Order changes paused by n8n watchdog"
-            elif should_trade and config.market_hours_only and not market_open:
+            if should_trade and config.market_hours_only and not market_open:
                 should_trade = False
                 status_message = "Market closed; auto trading paused by setting"
             opening_guard_detail = "" if allocation_mode else self.entry_open_guard_message(clock, config)
@@ -3079,7 +3067,7 @@ class TraderEngine:
                 flatten_reason = "daily loss limit flatten"
             elif close_flatten_detail:
                 flatten_reason = "flatten before close"
-            if flatten_reason and market_open and not config.dry_run and not watchdog_blocked:
+            if flatten_reason and market_open and not config.dry_run:
                 flatten_events, flattened_symbols = self.flatten_all_positions(position_map, flat_orders, flatten_reason)
                 for level, message in flatten_events:
                     self.log(level, message)
@@ -3246,8 +3234,6 @@ class TraderEngine:
                 if stop_now:
                     self.trading_enabled = False
                     self.status = "Auto trading stopped by risk rule"
-                elif watchdog_blocked:
-                    self.status = status_message
                 elif loss_breached:
                     self.status = f"Daily loss limit hit: {self.daily_loss_detail}"
                 elif close_flatten_detail:
@@ -5983,8 +5969,6 @@ class TraderEngine:
         events: list[tuple[str, str]] = []
         handled: set[str] = set()
         for symbol, position in sorted(position_map.items()):
-            if trading_halted():
-                break
             raw_qty = decimal_value(position.get("qty"))
             if raw_qty <= 0 or str(position.get("side") or "long").lower() == "short":
                 continue  # long-only bot: never "flatten" a short by selling more
